@@ -932,7 +932,10 @@ export function createWorld(canvas) {
         const d = Array.isArray(size) ? (size[1] ?? size[0]) : size;
         const rx = w / 2 + PAD;
         const rz = d / 2 + PAD;
-        if (Math.abs(x - s.x) < rx && Math.abs(z - s.z) < rz) return true;
+        const dx = x - s.x, dz = z - s.z;
+        const angle = rec.mesh.rotation.y;
+        const cos = Math.cos(angle), sin = Math.sin(angle);
+        if (Math.abs(dx * cos - dz * sin) < rx && Math.abs(dx * sin + dz * cos) < rz) return true;
       }
       return false;
     },

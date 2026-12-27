@@ -2,6 +2,8 @@
    state.js —— 存盘（localStorage）
    货币只有一种：星星 ⭐（答对题获得）
    ============================================================ */
+import { clearImages } from './art-storage.js';
+
 const KEY = 'xiaoyun-magic-house-v1';
 const QKEY = 'xiaoyun-question-bank-v1';
 const SKEY = 'xiaoyun-parent-settings-v1';
@@ -20,7 +22,6 @@ export function defaultState() {
     sign: DEFAULT_SIGN,   // 后墙招牌上的字
     placed: [],           // { id, slot }
     seeded: false,        // 是否已经摆过「开局三件套」（只发一次，删光了也不再补）
-    artworks: [],         // dataURL
     shelves: ['candy'],   // 已解锁的货架（卖什么）
     unlocked: [...FREE_ITEMS],  // 已解锁的物件 id
     sold: 0,              // 累计卖出件数
@@ -89,6 +90,7 @@ export function saveSettings(s) {
     localStorage.setItem(SKEY, JSON.stringify(s));
   } catch (e) {
     console.warn('设置存盘失败', e);
+    reportFailure('家长设置未保存，请检查浏览器存储空间和权限。');
   }
 }
 
@@ -124,12 +126,18 @@ let timer = null;
 let holder = null;
 /* 清空存档后上锁：防止 beforeunload / pagehide 把内存里的旧状态又写回去 */
 let wiped = false;
+function reportFailure(message) {
+  globalThis.dispatchEvent?.(new CustomEvent('house-save-error', { detail: message }));
+}
 export function saveNow(state) {
-  if (wiped) return;
+  if (wiped) return false;
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
+    return true;
   } catch (e) {
     console.warn('存盘失败', e);
+    reportFailure('游戏进度未保存，请检查浏览器存储空间和权限。');
+    return false;
   }
 }
 
@@ -150,21 +158,21 @@ if (typeof addEventListener === 'function') {
   addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
 }
 
-export function resetAll() {
+export async function resetAll() {
   clearTimeout(timer);
   wiped = true;
-  holder = null;
-  try { localStorage.removeItem(KEY); } catch {}
+  try {
+    if (globalThis.indexedDB) await clearImages();
+    localStorage.removeItem(KEY);
+    holder = null;
+  } catch (error) {
+    wiped = false;
+    throw error;
+  }
 }
 
-/* 全清：小屋进度 + 家长设置 + 上传的题库，一个都不留 */
-export function resetEverything() {
-  clearTimeout(timer);
-  wiped = true;      // 先上锁，再删
-  holder = null;
-  try {
-    localStorage.removeItem(KEY);
-    localStorage.removeItem(SKEY);
-    localStorage.removeItem(QKEY);
-  } catch {}
+export async function resetEverything() {
+  await resetAll();
+  localStorage.removeItem(SKEY);
+  localStorage.removeItem(QKEY);
 }

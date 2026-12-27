@@ -5,9 +5,10 @@ import * as THREE from 'three';
 import { createWorld, ROOM, WALLS } from './world.js';
 import { ITEMS, ITEM_MAP, GOODS, GUESTS } from './catalog.js';
 import {
-  load, save, bindState, resetAll, resetEverything, DEFAULT_SIGN,
+  load, save, saveNow, bindState, resetAll, resetEverything, DEFAULT_SIGN,
   loadSettings, saveSettings, loadBank, saveBank, clearBank,
 } from './state.js';
+import { imageFor, storeImage, forgetImage, prepareImages } from './art-storage.js';
 import { parseBankFile, TYPE_CN } from './bank.js';
 import { initPaint, COLORS } from './paint.js';
 import { initAudio, play, setSound, isSoundOn } from './sfx.js';
@@ -93,6 +94,7 @@ function updateGirlBubble() {
    Toast / 浮字
    ============================================================ */
 let toastTimer = null;
+addEventListener('house-save-error', e => toast(e.detail));
 function toast(msg) {
   const el = $('#toast');
   el.textContent = msg;
@@ -191,7 +193,6 @@ $$('.panel-fold').forEach(b => b.addEventListener('click', toggleFold));
 const drawer = $('#drawer');
 let pickedItem = null;
 let pendingDrop = null;
-let dragStart = null;
 
 const GROUPS = [
   { title: '家具', ids: ['bed', 'nightstand', 'bookshelf', 'chair', 'table', 'rug', 'toybox', 'lamp', 'sofa', 'plant'] },
@@ -258,7 +259,16 @@ const isTouch = () => matchMedia('(hover: none)').matches;
 const stage = $('#stage');
 
 /* ---------- 3D 上的指针操作 ---------- */
+let tap = null;
+let holdTimer = null;
+
+function cancelTap() {
+  clearTimeout(holdTimer);
+  tap = null;
+}
+
 stage.addEventListener('pointermove', e => {
+  if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) cancelTap();
   if (moving) { updateMove(e.clientX, e.clientY); return; }
   if (!world.state.ghost) return;
   const r = world.updateGhost(e.clientX, e.clientY);
@@ -267,34 +277,42 @@ stage.addEventListener('pointermove', e => {
 });
 
 stage.addEventListener('pointerdown', e => {
-  if (moving) return;
-  if (world.state.ghost) {
-    dragStart = { x: e.clientX, y: e.clientY };
-    return;
+  cancelTap();
+  if (!e.isPrimary || e.button !== 0 || moving) return;
+  const target = world.state.ghost ? 'place' : pickStageTarget(e);
+  tap = { id: e.pointerId, x: e.clientX, y: e.clientY, target };
+  if (target && typeof target === 'object') {
+    holdTimer = setTimeout(() => {
+      cancelTap();
+      beginMove(target, e);
+    }, 320);
   }
-  startHold(e);
 });
 
 stage.addEventListener('pointerup', e => {
-  clearTimeout(holdTimer);
-  holdTimer = null;
-
-  // 长按拖动结束 → 落位
-  if (moving) {
-    if (e) updateMove(e.clientX, e.clientY);
+  const pressed = tap;
+  cancelTap();
+  if (moving && moving.pointerId === e.pointerId) {
+    updateMove(e.clientX, e.clientY);
     finishMove();
     return;
   }
-
-  if (world.state.ghost && dragStart) {
-    const moved = Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y);
-    dragStart = null;
-    if (moved > 14) return;          // 是在转视角，不放置
-    if (dropHere(e.clientX, e.clientY) === false) {
-      // 真人鼠标自由摆放失败时，用自动找位兜底
-      tryAutoDrop();
-    }
+  if (!pressed || pressed.id !== e.pointerId || Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 8) return;
+  if (pressed.target === 'place') {
+    if (world.state.ghost && dropHere(e.clientX, e.clientY) === false) tryAutoDrop();
+    return;
   }
+  if (world.state.ghost) return;
+  if (pressed.target === 'girl') {
+    deselect();
+    girlRoam.pet();
+    play('pop');
+    return;
+  }
+  selectRec(pressed.target);
+  if (pressed.target) return;
+  const point = world.pointerToWorld(e.clientX, e.clientY);
+  if (point && world.isInsideRoom(point.x, point.z)) girlRoam.runTo(point.x, point.z);
 });
 
 // 兜底：指针事件可能被代理吞掉，用 stage 上的 click 做轻点自动落位
@@ -314,9 +332,7 @@ function tryAutoDrop() {
   }
 }
 stage.addEventListener('click', e => {
-  if (moving) { finishMove(); return; }
-  if (!world.state.ghost) return;
-  tryAutoDrop();
+  if (e.detail === 0 && !moving && world.state.ghost) tryAutoDrop();
 });
 
 // 右键只用来取消当前操作，不再删除物件
@@ -326,25 +342,17 @@ stage.addEventListener('contextmenu', e => {
   deselect();
 });
 
-function startHold(e) {
-  const rec = recAt(e);
-  if (!rec) return;
-  holdTimer = setTimeout(() => beginMove(rec, e), 320);
-}
-
 /* ---------- 长按拖动：把已放好的物件换个位置 ---------- */
-let moving = null;        // { rec, slot }
-let justMoved = false;    // 刚拖完，忽略紧随其后的 click 选中
+let moving = null;
 
 function beginMove(rec, e) {
   if (!rec || moving) return;
-  moving = { rec, slot: { ...rec.slot } };
+  moving = { rec, slot: { ...rec.slot }, pointerId: e.pointerId };
   // 从 world 的清单里摘掉这条记录（拖到新位置后再加回，避免重复占位）
   const wi = world.state.placed.indexOf(rec);
   if (wi >= 0) world.state.placed.splice(wi, 1);
-  // 同时从存档里摘掉这条记录，避免拖到新位置时重复
-  const i = state.placed.findIndex(p => p.id === rec.id && sameSlot(p.slot, rec.slot));
-  if (i >= 0) state.placed.splice(i, 1);
+  // 落位时再更新存档，拖动中刷新也能找回原位置和画作 ID。
+  moving.saved = state.placed.find(p => p.id === rec.id && sameSlot(p.slot, rec.slot));
   deselect();
   world.controls.enabled = false;      // 拖物件时别让视角跟着转
   world.startMoveGhost(rec);
@@ -366,9 +374,8 @@ function updateMove(cx, cy) {
 
 function finishMove() {
   if (!moving) return;
-  const rec = moving.rec;
+  const { rec, saved } = moving;
   moving = null;
-  justMoved = true;
   world.controls.enabled = true;
   stage.style.cursor = 'grab';
 
@@ -401,13 +408,13 @@ function finishMove() {
   // 拖到别人占着的地方 → 放回原位，不叠
   if (slot && world.spotTaken(rec.item, slot, moved)) {
     world.setRecordRotation(moved, (rec.slot?.rot || 0) * 180 / Math.PI);
-    state.placed.push({ id: moved.id, slot: moved.slot });
+    if (saved) saved.slot = moved.slot;
     save(state);
     toast('这里已经有东西啦，换个位置～');
     return;
   }
 
-  state.placed.push({ id: moved.id, slot: moved.slot });
+  if (saved) saved.slot = moved.slot;
   save(state);
   play('click');
 }
@@ -420,18 +427,15 @@ function cancelMove() {
   stage.style.cursor = 'grab';
   world.endMoveGhost(rec.slot);
   if (!world.state.placed.includes(rec)) world.state.placed.push(rec);
-  state.placed.push({ id: rec.id, slot: rec.slot });
   save(state);
 }
 
 stage.addEventListener('pointercancel', () => {
-  clearTimeout(holdTimer);
-  holdTimer = null;
+  cancelTap();
   cancelMove();
 });
 stage.addEventListener('pointerleave', () => {
-  clearTimeout(holdTimer);
-  holdTimer = null;
+  cancelTap();
 });
 
 function dropHere(cx, cy, opt) {
@@ -516,61 +520,6 @@ function rotateSelected(deg) {
   save(state);
 }
 
-// 点空白处取消选中；点物件选中它；点小女孩她会回应你
-stage.addEventListener('pointerdown', e => {
-  if (moving) return;
-  if (world.state.ghost) return;
-  if (e.button !== 0) return;
-  if (hitGirl(e)) {
-    girlRoam.pet();
-    play('pop');
-    deselect();
-    return;
-  }
-  const rec = recAt(e);
-  selectRec(rec);
-});
-
-// 兜底：某些环境下 click 的坐标不可靠（恒为 0,0），用它也能选中物件
-stage.addEventListener('click', e => {
-  if (moving || justMoved) { justMoved = false; return; }
-  if (world.state.ghost) return;
-  if (e.clientX || e.clientY) {
-    // 坐标正常但没命中物件时，看看是不是点到了小女孩
-    if (!recAt(e) && hitGirl(e)) { girlRoam.pet(); play('pop'); deselect(); }
-    return;
-  }
-  const p = world.pointerToWorld(innerWidth / 2, innerHeight / 2);
-  if (!p) return;
-  let best = null, bestD = 1e9;
-  for (const child of world.placedRoot.children) {
-    const rec = child.userData.record;
-    if (!rec) continue;
-    const d = (child.position.x - p.x) ** 2 + (child.position.z - p.z) ** 2;
-    if (d < bestD) { bestD = d; best = rec; }
-  }
-  selectRec(bestD < 4 ? best : null);
-});
-
-// 只把一次轻点空地解释为移动，拖视角、双指缩放和摆家具都优先。
-let floorTap = null;
-stage.addEventListener('pointerdown', e => {
-  floorTap = null;
-  if (!e.isPrimary || e.button !== 0 || moving || world.state.ghost || recAt(e) || hitGirl(e)) return;
-  floorTap = { id: e.pointerId, x: e.clientX, y: e.clientY };
-});
-stage.addEventListener('pointermove', e => {
-  if (floorTap && Math.hypot(e.clientX - floorTap.x, e.clientY - floorTap.y) > 8) floorTap = null;
-});
-stage.addEventListener('pointercancel', () => { floorTap = null; });
-stage.addEventListener('pointerup', e => {
-  const tap = floorTap;
-  floorTap = null;
-  if (!tap || tap.id !== e.pointerId || Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) return;
-  const point = world.pointerToWorld(e.clientX, e.clientY);
-  if (point && world.isInsideRoom(point.x, point.z)) girlRoam.runTo(point.x, point.z);
-});
-
 // 键盘：← → 转 45°，Delete/Backspace 收起
 addEventListener('keydown', e => {
   if (!selectedRec) return;
@@ -586,36 +535,23 @@ $('#btnRotR').addEventListener('click', () => rotateSelected(45));
 $('#btnRotDel').addEventListener('click', () => { if (selectedRec) { removeRec(selectedRec); deselect(); } });
 
 /* ---------- 收起来 ---------- */
-let holdTimer = null;
 
 let lastHoldRec = null;
 
-function recAt(e) {
+function pickStageTarget(e) {
+  const rect = stage.getBoundingClientRect();
   const ndc = new THREE.Vector2(
-    (e.clientX / innerWidth) * 2 - 1,
-    -(e.clientY / innerHeight) * 2 + 1
+    ((e.clientX - rect.left) / rect.width) * 2 - 1,
+    1 - ((e.clientY - rect.top) / rect.height) * 2
   );
   const ray = new THREE.Raycaster();
   ray.setFromCamera(ndc, world.camera);
-  const hits = ray.intersectObjects(world.placedRoot.children, true);
-  for (const h of hits) {
-    let o = h.object;
-    while (o && !o.userData.record) o = o.parent;
-    if (o?.userData.record) return o.userData.record;
+  const [hit] = ray.intersectObjects([world.girl.group, world.placedRoot], true);
+  for (let node = hit?.object; node; node = node.parent) {
+    if (node === world.girl.group) return 'girl';
+    if (node.userData.record) return node.userData.record;
   }
   return null;
-}
-
-/* 点没点中小女孩 */
-function hitGirl(e) {
-  const ndc = new THREE.Vector2(
-    (e.clientX / innerWidth) * 2 - 1,
-    -(e.clientY / innerHeight) * 2 + 1
-  );
-  const ray = new THREE.Raycaster();
-  ray.setFromCamera(ndc, world.camera);
-  const hits = ray.intersectObject(world.girl.group, true);
-  return hits.length > 0;
 }
 
 function removeRec(rec) {
@@ -628,7 +564,10 @@ function removeRec(rec) {
      以前这里只删 world 那边，存档没动，于是「删了刷新又回来」。 */
   let i = state.placed.findIndex(p => p.id === rec.id && sameSlot(p.slot, rec.slot));
   if (i < 0) i = state.placed.findIndex(p => p.id === rec.id);
-  if (i >= 0) state.placed.splice(i, 1);
+  const removed = i >= 0 ? state.placed.splice(i, 1)[0] : null;
+  if (removed?.artId && saveNow(state)) {
+    forgetImage(removed.artId).catch(() => toast('已收起画作，图像空间暂未释放。'));
+  }
 
   play('pop');
   toast(`把「${rec.item.name}」收起来啦`);
@@ -1040,19 +979,34 @@ $$('.swatch-bg').forEach(b => b.addEventListener('click', () => {
   b.classList.add('active');
 }));
 
-$('#btnHangUp').addEventListener('click', () => {
+$('#btnHangUp').addEventListener('click', async e => {
+  const button = e.currentTarget;
   const artCount = state.placed.filter(p => p.id === 'artwork').length;
-  if (artCount >= 8) { toast('墙上挂满啦，长按旧画可以收起来'); return; }
-
-  const url = painter.exportDataUrl();
-  const slot = nextArtSlot();
-  world.placeArtwork(url, slot);
-  state.placed.push({ id: 'artwork', slot });
-  state.artworks.push(url);
-  addStars(1);
-  toast('画好咯！挂到墙上啦 🖼️');
-  painter.clear();
-  save(state);
+  if (artCount >= 8) { toast('墙上挂满啦，请先收起一幅画'); return; }
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const url = painter.exportDataUrl();
+    const artId = await storeImage(url);
+    const slot = nextArtSlot();
+    state.placed.push({ id: 'artwork', slot, artId });
+    state.stars++;
+    if (!saveNow(state)) {
+      state.placed.pop();
+      state.stars--;
+      await forgetImage(artId);
+      return;
+    }
+    world.placeArtwork(url, slot);
+    renderHud({ star: true });
+    toast('画好咯！挂到墙上啦 🖼️');
+    painter.clear();
+  } catch (error) {
+    console.warn('挂画失败', error);
+    toast('画作未能挂上，请检查浏览器存储空间和权限。');
+  } finally {
+    button.disabled = false;
+  }
 });
 
 function nextArtSlot() {
@@ -1241,7 +1195,11 @@ function bindParentPanel() {
     reader.onload = () => {
       const res = parseBankFile(f.name, String(reader.result || ''));
       if (res.items.length) {
-        saveBank({ name: f.name, items: res.items, at: Date.now() });
+        if (!saveBank({ name: f.name, items: res.items, at: Date.now() })) {
+          toast('题库未保存，请检查浏览器存储空间后重试');
+          e.target.value = '';
+          return;
+        }
         bank = loadBank();
         settings.customBank = true;
         saveSettings(settings);
@@ -1305,21 +1263,21 @@ function bindParentPanel() {
   });
 
   // 进度
-  $('#btnResetProgress').addEventListener('click', () => {
+  $('#btnResetProgress').addEventListener('click', async () => {
     if (!confirm('要把星星、已解锁的家具和小店进度全部清空吗？这一步不能撤销。')) return;
-    resetAll();
+    try { await resetAll(); } catch { toast('清空进度失败，请检查存储权限后重试。'); return; }
     location.reload();
   });
 
   // 初始化小屋：星星、等级、摆放、画作、货架、题型设置、题库，全部回到刚打开时的样子
-  $('#btnFactoryReset').addEventListener('click', () => {
+  $('#btnFactoryReset').addEventListener('click', async () => {
     // 先上锁，避免任何 in-flight 的 260ms 防抖存盘之后又把旧状态写回来
     const ok = confirm('【初始化小屋】\n\n星星、小屋等级、摆好的家具、画作、货架、家长设置、上传的题库——全部清空，回到刚打开游戏的样子。\n\n这一步不能撤销，确定吗？');
     if (!ok) return;
     const sure = confirm('真的确定吗？按「确定」就再也找不回来了。');
     if (!sure) return;
 
-    resetEverything();
+    try { await resetEverything(); } catch { toast('初始化失败，请检查存储权限后重试。'); return; }
     // 重新载入一次，让内存里的 state 作废；hash 加标记防止浏览器用缓存
     toast('正在初始化…');
     setTimeout(() => {
@@ -1356,27 +1314,32 @@ function fillParentPanel() {
 function renderBankInfo(res) {
   const box = $('#bankInfo');
   if (!box) return;
-  if (res) {
-    const parts = Object.entries(res.counts || {})
-      .map(([k, v]) => `${TYPE_CN[k] || k} ${v}`).join(' / ');
-    let html = `✅ 读到 <b>${res.items.length}</b> 道题${parts ? `（${parts}）` : ''}`;
-    if (res.errors && res.errors.length) {
-      html += `<div class="bank-err">有 ${res.errors.length} 行没读懂：<br>` +
-        res.errors.slice(0, 5).map(s => `· ${s}`).join('<br>') + '</div>';
-    }
-    box.innerHTML = html;
+  box.replaceChildren();
+  const items = res ? res.items : bank?.items;
+  if (!res && !items?.length) {
+    box.textContent = '还没有上传题库，现在用游戏自带的题目。';
     return;
   }
-  if (bank && bank.items && bank.items.length) {
-    const counts = {};
-    for (const it of bank.items) {
-      const k = it.kind || it.type || 'other';
-      counts[k] = (counts[k] || 0) + 1;
-    }
-    const parts = Object.entries(counts).map(([k, v]) => `${TYPE_CN[k] || k} ${v}`).join(' / ');
-    box.innerHTML = `当前题库：<b>${bank.items.length}</b> 道（${parts}）<br><span class="bank-file">${bank.name || ''}</span>`;
-  } else {
-    box.textContent = '还没有上传题库，现在用游戏自带的题目。';
+  const counts = new Map();
+  for (const item of items) {
+    const key = item.kind || item.type || 'other';
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const parts = Array.from(counts, ([k, v]) => `${TYPE_CN[k] || k} ${v}`).join(' / ');
+  const total = document.createElement('b');
+  total.textContent = items.length;
+  box.append(res ? '✅ 读到 ' : '当前题库：', total, ' 道题', parts ? `（${parts}）` : '');
+  if (res?.errors?.length) {
+    const errors = document.createElement('div');
+    errors.className = 'bank-err';
+    errors.textContent = `有 ${res.errors.length} 行没读懂：`;
+    for (const error of res.errors.slice(0, 5)) errors.append(document.createElement('br'), '· ' + error);
+    box.append(errors);
+  } else if (!res) {
+    const file = document.createElement('span');
+    file.className = 'bank-file';
+    file.textContent = bank.name || '';
+    box.append(document.createElement('br'), file);
   }
 }
 
@@ -1417,7 +1380,7 @@ function renderVoiceInfo(note) {
     if (hasWordAudio(sample)) {
       const st = lastWordPlayback();
       const stCn = { 'audio-ok': '本地音频播放正常', 'audio-fail': '本地音频播放失败，已改用系统语音', 'tts': '正在用系统语音（联网语音，可能没声音）', 'idle': '还没试过' }[st] || st;
-      lines.push(`英文单词用的是本地音频（共 24 个词），状态：<b>${escapeHtml(stCn)}</b>`);
+      lines.push(`英文单词用的是本地音频，状态：<b>${escapeHtml(stCn)}</b>`);
     } else {
       lines.push('英文单词没有本地音频，只能靠系统语音（Chrome 里是联网语音，可能没声音）。');
     }
@@ -1476,7 +1439,9 @@ function restoreRoom() {
       const key = slotKey(p.slot);
       if (seenArt.has(key)) continue;
       seenArt.add(key);
-      if (art[artIdx]) { world.placeArtwork(art[artIdx], p.slot); artIdx++; kept.push(p); }
+      const url = imageFor(p.artId || art[artIdx++]);
+      if (url) world.placeArtwork(url, p.slot);
+      kept.push(p);
       continue;
     }
     if (!ITEM_MAP[p.id]) continue;
@@ -1833,7 +1798,6 @@ function boot() {
     save(state);
   }
 
-  animate();
 
   // 每天第一次打开，提醒她来做今天的题
   refreshDailyDot();
@@ -1850,7 +1814,6 @@ function animate(now) {
   updateGirlBubble();
   world.render();
 }
-requestAnimationFrame(animate);
 
 addEventListener('resize', () => world.resize());
 addEventListener('orientationchange', () => setTimeout(() => world.resize(), 120));
@@ -1858,7 +1821,14 @@ if (window.visualViewport) {
   visualViewport.addEventListener('resize', () => world.resize());
 }
 
+try {
+  await prepareImages(state);
+} catch (error) {
+  console.warn('画作读取失败', error);
+  toast('部分画作未能载入，已保留存档，可稍后刷新重试。');
+}
 boot();
+requestAnimationFrame(animate);
 
 window.__game = { world, state, addStars, spendStars, toast, THREE, removeRec, save, resetAll, settings: () => settings, openUnlockPanel, openDaily, dailyState, todayKey, isDailyAvailable, openLevelPanel, levelUpNow, levelInfo };
 

@@ -1,7 +1,17 @@
-const http = require('http'), fs = require('fs'), path = require('path'), url = require('url');
-const ROOT = process.argv[2] || process.cwd();
-const START_PORT = +(process.argv[3] || 5177);
-const MIME = {
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { spawn } = require('node:child_process');
+
+const args = process.argv.slice(2);
+const [directory, portArg] = args.filter(arg => arg !== '--open');
+const root = fs.realpathSync(directory || __dirname);
+const firstPort = Number(portArg || 5177);
+const host = '127.0.0.1';
+const instancePath = '/.well-known/starry-little-house';
+const instanceId = createHash('sha256').update(root).digest('hex');
+const mime = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg',
   '.svg': 'image/svg+xml', '.wav': 'audio/wav', '.woff2': 'font/woff2',
@@ -9,39 +19,61 @@ const MIME = {
   '.md': 'text/markdown; charset=utf-8',
 };
 
-const server = http.createServer((req, res) => {
-  let p = decodeURIComponent(url.parse(req.url).pathname);
-  if (p === '/') p = '/index.html';
-  const f = path.join(ROOT, p);
-  if (!f.startsWith(ROOT)) { res.writeHead(403); return res.end('no'); }
-  fs.readFile(f, (e, buf) => {
-    if (e) { res.writeHead(404); return res.end('404 ' + p); }
-    res.writeHead(200, {
-      'Content-Type': MIME[path.extname(f).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': 'no-store',
-    });
-    res.end(buf);
-  });
+const server = http.createServer(async (req, res) => {
+  function reply(status, body, type = 'text/plain') {
+    res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+    res.end(body);
+  }
+  let pathname;
+  try { pathname = decodeURIComponent(req.url.split('?')[0]); }
+  catch { return reply(400, 'Invalid URL'); }
+  if (pathname === instancePath) return reply(200, instanceId);
+  const parts = pathname.replaceAll('\\', '/').split('/');
+  if (parts.some(part => part.startsWith('.') || part.includes(':') || part.includes('\0'))) return reply(403, 'Forbidden');
+  try {
+    const file = await fs.promises.realpath(path.join(root, pathname === '/' ? 'index.html' : pathname));
+    const relative = path.relative(root, file);
+    if (relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return reply(403, 'Forbidden');
+    reply(200, await fs.promises.readFile(file), mime[path.extname(file).toLowerCase()] || 'application/octet-stream');
+  } catch { reply(404, 'Not found'); }
 });
 
-// 端口占了就往后找一个空的（最多试 20 个），并打印实际地址
-let port = START_PORT, tries = 0;
-server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE' && tries < 20) {
-    tries += 1;
-    port = START_PORT + tries;
-    console.log('端口 ' + (port - 1) + ' 已被占用，换到 ' + port);
-    setTimeout(() => server.listen(port, '127.0.0.1'), 60);
-  } else {
-    console.error('启动失败：', err.message);
-    process.exit(1);
+function sameInstance(port) {
+  return new Promise(resolve => {
+    const req = http.get({ host, port, path: instancePath }, res => {
+      let body = '';
+      res.on('data', chunk => {
+        body += chunk;
+        if (body.length > instanceId.length) req.destroy();
+      });
+      res.on('end', () => resolve(res.statusCode === 200 && body === instanceId));
+      res.on('close', () => resolve(false));
+    });
+    const timer = setTimeout(() => req.destroy(), 800);
+    req.on('close', () => clearTimeout(timer));
+    req.on('error', () => resolve(false));
+  });
+}
+
+function ready(port, reused) {
+  const url = 'http://' + host + ':' + port + '/';
+  console.log((reused ? '已复用正在运行的小屋：' : '小屋已启动：') + url);
+  if (args.includes('--open')) {
+    const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+    const child = spawn(command, [url], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', () => console.log('请在浏览器打开 ' + url));
+    child.unref();
   }
+}
+
+let port = firstPort;
+server.on('error', async err => {
+  if (err.code === 'EADDRINUSE') {
+    if (await sameInstance(port)) return ready(port, true);
+    if (port < Math.min(firstPort + 20, 65535)) return server.listen(++port, host);
+  }
+  console.error('启动失败：', err.message);
+  process.exitCode = 1;
 });
-server.on('listening', () => {
-  console.log('');
-  console.log('  星星小屋已经在运行');
-  console.log('  浏览器打开：  http://127.0.0.1:' + port + '/');
-  console.log('  这个窗口不要关，关了就停了。');
-  console.log('');
-});
-server.listen(port, '127.0.0.1');
+server.on('listening', () => ready(server.address().port, false));
+server.listen(port, host);

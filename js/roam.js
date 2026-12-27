@@ -57,7 +57,6 @@ export function createRoam(opts) {
   let cooldown = 0;        // 距离下次挑任务还有多久
   let speakCd = 0;         // 说话冷却
   let greetCd = 0;         // 主动打招呼冷却
-  let stuckT = 0;          // 卡住计时
 
 
   /* ============================================================
@@ -137,13 +136,8 @@ export function createRoam(opts) {
   function startTask() {
     if (!task) return;
 
-    if (task.type === 'walk') {
-      runTo(task.tx, task.tz);
-      return;
-    }
-
-    if (task.type === 'peek') {
-      girl.play('walk', 999);
+    if (task.type === 'walk' || task.type === 'peek') {
+      runTo(task.tx, task.tz, task.speed);
       return;
     }
 
@@ -189,7 +183,7 @@ export function createRoam(opts) {
     const target = spots.length
       ? spots.sort((a, c) => (c.z - a.z)).slice(0, Math.max(1, Math.ceil(spots.length * 0.3)))[0]
       : anyFreeSpot();
-    goTo(target.x, target.z, 0.72, () => {
+    runTo(target.x, target.z, 0.72, () => {
       faceCamera();
       girl.wave(2.0, 1);
       busy = 2.0;
@@ -201,15 +195,8 @@ export function createRoam(opts) {
   /* ============================================================
      走到某点，到了执行回调
      ============================================================ */
-  let arriveCb = null;
-  function goTo(tx, tz, speed, cb) {
-    task = { type: 'goto', tx, tz, speed };
-    arriveCb = cb || null;
-    girl.play('walk', 999);
-  }
-
   // 从脚下向外搜索连通的空地。点在家具边缘时，停在最近能走到的位置。
-  function runTo(x, z) {
+  function runTo(x, z, speed = 1.65, onArrive) {
     const b = bounds();
     const tx = Math.max(b.minX, Math.min(b.maxX, x));
     const tz = Math.max(b.minZ, Math.min(b.maxZ, z));
@@ -244,18 +231,8 @@ export function createRoam(opts) {
     const route = [];
     for (let node = best; node.parent; node = node.parent) route.push(node);
     busy = 0;
-    function next() {
-      const point = route.pop();
-      if (point) goTo(point.x, point.z, 1.65, next);
-      else {
-        task = null;
-        arriveCb = null;
-        girl.play('idle', 0);
-        faceCamera();
-        cooldown = 1.8;
-      }
-    }
-    next();
+    task = { type: 'move', route, speed, x, z, onArrive };
+    girl.play('walk', 999);
   }
 
   /* 硬性拴住：不管任务怎么算目标，人始终留在镜头看得见的范围里 */
@@ -314,39 +291,32 @@ export function createRoam(opts) {
 
     girl.update(d);
 
-    const moving = task && (task.type === 'walk' || task.type === 'goto' || task.type === 'peek') && busy <= 0;
-
-    if (moving) {
-      const tx = task.tx;
-      const tz = task.tz;
-      const dx = tx - pos.x;
-      const dz = tz - pos.z;
-      const dist = Math.hypot(dx, dz);
-
-      if (dist < 0.001) {
-        // 到了
-        if (task.type === 'goto' && arriveCb) {
-          const cb = arriveCb;
-          arriveCb = null;
-          task = null;
-          cb();
-        } else {
-          task = null;
-          cooldown = rnd(0.5, 1.5);
-          girl.play('idle', 0);
-          // 走完一段路就转过来朝镜头站，别老让人看背影
-          faceCamera();
-        }
+    if (task?.type === 'move') {
+      const point = task.route.at(-1);
+      if (!point) {
+        const { onArrive } = task;
+        task = null;
+        girl.play('idle', 0);
+        faceCamera();
+        cooldown = 1.8;
+        onArrive?.();
         return;
       }
-
-      const speed = task.speed || 0.62;
-      const step = Math.min(dist, speed * d);
-      pos.x += (dx / dist) * step;
-      pos.z += (dz / dist) * step;
-      clampPos();
-      girl.faceTo(tx, tz, d);
-      stuckT = 0;
+      const dx = point.x - pos.x, dz = point.z - pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist === 0) { task.route.pop(); return; }
+      const step = Math.min(dist, task.speed * d);
+      const x = step === dist ? point.x : pos.x + dx * step / dist;
+      const z = step === dist ? point.z : pos.z + dz * step / dist;
+      // 行走期间家具有可能被旋转或挪动。
+      if (isBlocked(x, z)) {
+        runTo(task.x, task.z, task.speed, task.onArrive);
+        return;
+      }
+      girl.faceTo(point.x, point.z, d);
+      pos.x = x;
+      pos.z = z;
+      if (step === dist) task.route.pop();
       return;
     }
 
@@ -376,14 +346,12 @@ export function createRoam(opts) {
     if (greetCd > 0) return;
     greetCd = 6;
     task = null;
-    arriveCb = null;
     doGreet();
   }
 
   /* 被点了一下：转过来做个动作 + 说句话 */
   function pet() {
     task = null;
-    arriveCb = null;
     faceCamera();
     const roll = Math.random();
     if (roll < 0.4) {
@@ -400,7 +368,7 @@ export function createRoam(opts) {
   }
 
   return {
-    update, greet, pet, speak, goTo, runTo,
+    update, greet, pet, speak, goTo: runTo, runTo,
     get task() { return task; },
     get position() { return pos; },
   };
