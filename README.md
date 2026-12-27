@@ -11,18 +11,25 @@
 | --- | --- | --- |
 | ![小卖部拼音题](docs/screenshots/shop.png) | ![画板与调色盘](docs/screenshots/paint.png) | ![难度与自定义题库](docs/screenshots/settings.png) |
 
-## 怎么打开
+## 第一次在电脑上运行
 
-安装 Node.js 后，双击 `启动游戏.bat`。服务就绪后会自动打开浏览器；重复启动会复用同一目录下已运行的小屋。
+1. 从 GitHub 下载项目（**Code → Download ZIP**）并完整解压，或用 Git 克隆仓库。
+2. 安装 Node.js 的 **LTS（长期支持版）**。Windows 用户选择 Windows Installer（`.msi`），按默认选项安装。[Node.js 官方下载页](https://nodejs.org/en/download)
+3. 安装后新开一个终端，运行 `node -v`。看到以 `v` 开头的版本号，就可以启动游戏了。
 
-也可以手动：
+Node.js 用于启动本地网页服务，项目自带前端依赖，无需执行 `npm install`。
+
+### 启动游戏
+
+**Windows**：双击解压目录里的 `启动游戏.bat`，浏览器会自动打开。游玩时请保留服务窗口，以后双击同一个脚本即可。
+
+**macOS、Linux 或手动启动**：在包含 `serve.cjs` 的项目目录打开终端，运行：
+
 ```bash
 node serve.cjs
-# 打开终端显示的地址，默认 http://127.0.0.1:5177/
 ```
 
-> 必须用本地服务器打开（不能直接双击 index.html），因为代码用了 ES 模块。
-> 想全屏玩：按 **F11**。
+用 Chrome 或 Edge 打开终端显示的地址（默认 `http://127.0.0.1:5177/`）。请通过这个地址进入游戏，直接打开 `index.html` 无法加载游戏模块。
 
 ## 三个玩法
 
