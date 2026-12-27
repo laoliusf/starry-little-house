@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>星星小屋</title>
+<link rel="stylesheet" href="./css/style.css" />
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js" } }
+</script>
+</head>
+<body>
+
+<!-- ============ 3D 画布 ============ -->
+<canvas id="stage"></canvas>
+
+<!-- ============ 小女孩说话气泡 ============ -->
+<div id="girlBubble"></div>
+
+<!-- ============ 顶部状态条 ============ -->
+<header id="hud">
+  <div class="hud-left">
+    <div class="badge" id="badgeLevel" title="小屋等级：升级能把房子变大"><span class="ico">🏠</span><span id="levelText">小屋 Lv.1</span></div>
+    <div class="badge" id="badgeStar" title="星星：答对题会得到，可以换家具"><span class="ico">⭐</span><span id="starText">0</span></div>
+  </div>
+  <div class="hud-right">
+    <button class="round-btn" id="btnDaily" title="每日一题"><span>📅</span><i class="dot" id="dailyDot"></i></button>
+    <button class="round-btn" id="btnSound" title="声音"><span id="soundIco">🔊</span></button>
+    <button class="round-btn" id="btnParent" title="家长设置">⚙️</button>
+    <button class="round-btn" id="btnHelp" title="怎么玩">❓</button>
+  </div>
+</header>
+
+<!-- ============ 每日一题 ============ -->
+<div id="modalDaily" class="modal">
+  <div class="modal-card narrow">
+    <div class="modal-head">
+      <h2>📅 每日一题</h2>
+      <button class="icon-btn" id="btnCloseDaily">✕</button>
+    </div>
+    <div id="dailyBody"></div>
+  </div>
+</div>
+
+<!-- ============ 底部页签 ============ -->
+<nav id="tabs">
+  <button class="tab active" data-tab="build"><span class="tico">🧱</span><span>布置小屋</span></button>
+  <button class="tab" data-tab="shop"><span class="tico">🍪</span><span>小卖部</span></button>
+  <button class="tab" data-tab="paint"><span class="tico">🎨</span><span>画画</span></button>
+  <button class="tab tab-fold" id="btnFoldTab" data-fold="1" title="收起 / 展开下面的面板"><span class="tico">▾</span><span>收起</span></button>
+</nav>
+
+<!-- ============ 选中物件后的旋转条 ============ -->
+<div id="rotateBar">
+  <button class="rot-btn" id="btnRotL" title="向左转 45°">↺</button>
+  <span class="rot-hint">转一转</span>
+  <button class="rot-btn" id="btnRotR" title="向右转 45°">↻</button>
+  <button class="rot-btn del" id="btnRotDel" title="收起来">🗑️</button>
+</div>
+
+<!-- ============ 布置小屋：物件抽屉 ============ -->
+<section id="panel-build" class="panel active">
+  <div class="panel-head">
+    <span class="panel-title">点一点，把小屋装满吧</span>
+    <button class="mini-btn" id="btnUpgrade">🏠 升级小屋</button>
+    <button class="mini-btn" id="btnStore">🛒 进货架</button>
+    <button class="panel-fold" id="btnFoldBuild" title="收起面板，看小屋全景">收起 ▾</button>
+  </div>
+  <div class="drawer" id="drawer"></div>
+</section>
+
+<!-- ============ 小卖部面板 ============ -->
+<section id="panel-shop" class="panel">
+  <div class="panel-head">
+    <span class="panel-title">开张啦！帮客人拿对东西</span>
+    <button class="mini-btn" id="btnShelf">🍭 进货架</button>
+    <button class="panel-fold" id="btnFoldShop" title="收起面板，看小屋全景">收起 ▾</button>
+  </div>
+  <div class="shop-body">
+    <div class="guest-card">
+      <div class="guest-bubble" id="guestBubble">…</div>
+      <div class="guest-face" id="guestFace">🐰</div>
+      <div class="guest-name" id="guestName">兔兔客人</div>
+    </div>
+    <div class="quest-card" id="questCard">
+      <div class="quest-line">
+        <span class="quest-label">要买</span>
+        <span class="quest-target" id="questTarget">🍬糖果</span>
+      </div>
+      <div class="hint" id="questHint">客人要的是糖果，在货架上点它拿给客人 👇</div>
+    </div>
+  </div>
+  <div class="shelf" id="shelf"></div>
+</section>
+
+<!-- ============ 画画面板 ============ -->
+<section id="panel-paint" class="panel">
+  <div class="panel-head">
+    <span class="panel-title">画一张小画，会挂在墙上</span>
+    <button class="mini-btn" id="btnClearCanvas">🧽 重画</button>
+    <button class="panel-fold" id="btnFoldPaint" title="收起面板，看小屋全景">收起 ▾</button>
+  </div>
+  <div class="paint-wrap">
+    <canvas id="paintCanvas" width="560" height="560"></canvas>
+    <div class="paint-tools">
+      <div class="palette" id="palette"></div>
+      <div class="brush-row">
+        <span class="mini-label">画笔</span>
+        <input type="range" id="brushSize" min="2" max="40" value="14" />
+        <span class="brush-preview" id="brushPreview"></span>
+      </div>
+      <div class="brush-row">
+        <button class="tool-btn active" id="toolPen">🖌️ 画笔</button>
+        <button class="tool-btn" id="toolEraser">🧽 橡皮</button>
+      </div>
+      <div class="brush-row">
+        <span class="mini-label">背景</span>
+        <button class="swatch-bg" data-bg="#fffdf6" style="--c:#fffdf6"></button>
+        <button class="swatch-bg" data-bg="#d9f2ff" style="--c:#d9f2ff"></button>
+        <button class="swatch-bg" data-bg="#ffe3f1" style="--c:#ffe3f1"></button>
+        <button class="swatch-bg" data-bg="#e6ffe6" style="--c:#e6ffe6"></button>
+      </div>
+      <button class="big-btn" id="btnHangUp">🖼️ 挂到墙上（+1⭐）</button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 商店弹窗（星星进货架） ============ -->
+<div class="modal" id="modalStore">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>🛒 小店进货架</h2>
+      <button class="round-btn small" id="btnCloseStore">✕</button>
+    </div>
+    <p class="modal-sub">用星星换一个货架，就能卖一种新东西。卖得越贵，攒星星越快。</p>
+    <div class="store-grid" id="storeGrid"></div>
+  </div>
+</div>
+
+<!-- ============ 升级小屋弹窗 ============ -->
+<div class="modal" id="modalLevel">
+  <div class="modal-card narrow">
+    <div class="modal-head">
+      <h2>🏠 升级小屋</h2>
+      <button class="round-btn small" id="btnCloseLevel">✕</button>
+    </div>
+    <div id="levelBody"></div>
+  </div>
+</div>
+
+<!-- ============ 解锁家具弹窗 ============ -->
+<div class="modal" id="modalUnlock">
+  <div class="modal-card narrow">
+    <div class="modal-head">
+      <h2>🔓 解锁家具</h2>
+      <button class="round-btn small" id="btnCloseUnlock">✕</button>
+    </div>
+    <div id="unlockBody"></div>
+  </div>
+</div>
+
+<!-- ============ 家长设置弹窗 ============ -->
+<div class="modal" id="modalParent">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>⚙️ 家长设置</h2>
+      <button class="round-btn small" id="btnCloseParent">✕</button>
+    </div>
+    <div class="parent-body">
+
+      <section class="pblock">
+        <h3>小屋招牌</h3>
+        <p class="pnote">写在房间后墙那块木牌上。改完马上就能看到。</p>
+        <div class="prow">
+          <input type="text" id="signName" class="ptext" maxlength="12" placeholder="星星小屋">
+          <button class="mini-btn" id="btnSignReset">换回默认</button>
+        </div>
+      </section>
+
+      <section class="pblock">
+        <h3>出题类型</h3>
+        <p class="pnote">关掉的类型就不会出现在小卖部里。</p>
+        <div class="ptoggles">
+          <label class="ptoggle"><input type="checkbox" data-type="math"><span>🔢 数学</span></label>
+          <label class="ptoggle"><input type="checkbox" data-type="pinyin"><span>🅰️ 拼音</span></label>
+          <label class="ptoggle"><input type="checkbox" data-type="word"><span>🔤 英语</span></label>
+          <label class="ptoggle"><input type="checkbox" data-type="riddle"><span>🤔 脑筋急转弯</span></label>
+        </div>
+      </section>
+
+      <section class="pblock">
+        <h3>难度</h3>
+        <p class="pnote">数学题难度的变化规则。</p>
+        <div class="pradios">
+          <label><input type="radio" name="plevel" value="auto"><span>自动（答得越多越难）</span></label>
+          <label><input type="radio" name="plevel" value="easy"><span>简单 · 10 和 20 以内</span></label>
+          <label><input type="radio" name="plevel" value="mid"><span>中等 · 20 以内进位加、退位减</span></label>
+          <label><input type="radio" name="plevel" value="hard"><span>挑战 · 100 以内加减</span></label>
+        </div>
+      </section>
+
+      <section class="pblock">
+        <h3>自己的题库</h3>
+        <p class="pnote">支持 <b>.csv</b> 和 <b>.md</b> 两种文件，格式见游戏目录里的「题库模板.csv / 题库模板.md」。上传后勾上「用我的题库」，小卖部就只出你出的题。</p>
+        <div class="prow">
+          <input type="file" id="bankFile" accept=".csv,.md,.txt" hidden>
+          <button class="big-btn" id="btnPickBank">📂 选择题库文件</button>
+          <button class="mini-btn" id="btnClearBank">清空题库</button>
+        </div>
+        <label class="ptoggle wide"><input type="checkbox" id="useBank"><span>用我的题库出题</span></label>
+        <div id="bankInfo" class="pinfo"></div>
+      </section>
+
+      <section class="pblock">
+        <h3>朗读自检</h3>
+        <p class="pnote">如果点 🔊 没声音，先点下面两个按钮试试。</p>
+        <div class="prow">
+          <button class="mini-btn" id="btnTestZh">🔊 试中文</button>
+          <button class="mini-btn" id="btnTestEn">🔊 试英文</button>
+        </div>
+        <div id="voiceInfo" class="pinfo"></div>
+      </section>
+
+      <section class="pblock">
+        <h3>进度</h3>
+        <div id="progressInfo" class="pinfo"></div>
+        <div class="prow">
+          <button class="mini-btn danger" id="btnResetProgress">重来一次（清空进度）</button>
+        </div>
+      </section>
+
+      <section class="pblock">
+        <h3>初始化小屋</h3>
+        <p class="pnote">把一切都清空：星星、小屋等级、摆好的家具、画作、货架、上面这些家长设置、上传的题库。做完就是第一次打开游戏的样子，<b>不能撤销</b>。</p>
+        <div class="prow">
+          <button class="mini-btn danger" id="btnFactoryReset">🧹 初始化小屋（全部清空）</button>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</div>
+
+<!-- ============ 帮助弹窗 ============ -->
+<div class="modal" id="modalHelp">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>❓ 怎么玩</h2>
+      <button class="round-btn small" id="btnCloseHelp">✕</button>
+    </div>
+    <div class="help-body">
+      <div class="help-row"><span class="hi">🧱</span><div><b>布置小屋</b>：点下面的物件，它就会出现在房间里。拖动可以转视角，滚轮能放大缩小。</div></div>
+      <div class="help-row"><span class="hi">🔓</span><div><b>解锁</b>：带 ⭐ 数字的家具还没解锁，点它会告诉你要多少星星。星星靠<b>答对题</b>赚。</div></div>
+      <div class="help-row"><span class="hi">🏠</span><div><b>升级小屋</b>：布置小屋里点「🏠 升级小屋」，花星星能把房子变大。每升一级大一点，最高 10 级。房子越大，能摆的东西越多。</div></div>
+      <div class="help-row"><span class="hi">✋</span><div><b>挪位置</b>：<b>长按</b>房间里已经放好的东西，它就会跟着你走，松手就放到新位置上。</div></div>
+      <div class="help-row"><span class="hi">🔄</span><div><b>转一转</b>：点一下房间里的东西，它会被选中（脚下出现小圆圈），这时点 <b>↺ / ↻</b> 就能把它转个方向，按键盘 ← → 也行。</div></div>
+      <div class="help-row"><span class="hi">🗑️</span><div><b>收起来</b>：不要的东西，先点一下选中它，再点 <b>🗑️</b> 就收起来了。</div></div>
+      <div class="help-row"><span class="hi">🍪</span><div><b>小卖部</b>：看客人要什么，在货架上点同样的东西拿给它，然后答一道题。<b>每题只有一次机会</b>，点错就直接换下一题，答对得 1 颗 ⭐。想清楚再点哦。</div></div>
+      <div class="help-row"><span class="hi">🔊</span><div><b>听一听</b>：拼音题点 <b>🔊</b> 会念这个字。英语题如果是看图猜词，点「🔊 这是什么」会告诉你图里是什么（不念英文答案）；每个英文选项左边还有个 <b>🔊</b> 小圆圈，点它就能听这个词怎么读，点右边金色按钮才是选答案。答对以后它自动把正确英文念一遍。</div></div>
+      <div class="help-row"><span class="hi">📅</span><div><b>每日一题</b>：右上角日历。一天一道，<b>只有一次机会</b>，答对给 <b>3 颗 ⭐</b>，连续来答还能多拿，最多 5 颗。答错了明天再来。</div></div>
+      <div class="help-row"><span class="hi">🎀</span><div><b>小屋里的女孩</b>：她会在屋里自己走来走去、转圈、跳一跳、拍手，还会跟你打招呼。<b>点她一下</b>，她会回应你；<b>点一下房间空地</b>，她会跑到那里，停一会儿再自己活动。</div></div>
+      <div class="help-row"><span class="hi">🎨</span><div><b>画画</b>：随便画，点「挂到墙上」，画就会变成墙上的一幅画，还能拿星星。</div></div>
+      <div class="help-row"><span class="hi">⭐</span><div><b>星星</b>：答对题得 1 颗。星星可以解锁新家具、也能进货架卖更贵的东西。</div></div>
+      <div class="help-row"><span class="hi">⚙️</span><div><b>家长设置</b>：右上角齿轮。可以关掉某种题型、挑难度、上传自己出的题库。</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 提示气泡 ============ -->
+<div id="toast" role="button" tabindex="-1" title="点一下关掉"></div>
+
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

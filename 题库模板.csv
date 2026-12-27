@@ -1,0 +1,13 @@
+类型,题目,答案A,答案B,答案C,答案D,正确答案,提示
+math,23+7=?,30,29,33,,A,进位加法
+math,15-8=?,6,7,8,,B,
+math,40+6=?,45,46,47,,B,
+pinyin,yún是哪个字？,笔,云,窗,,B,云朵的云
+pinyin,「花」怎么读？,huā,huá,huà,,A,第一声
+pinyin,tù是哪个字？,兔,图,熊,,A,小白兔
+word,🍎用英语怎么说？,apple,rabbit,tulip,,A,
+word,🌙用英语怎么说？,sun,moon,star,,B,
+word,「书」的英语是？,book,pencil,house,,A,
+riddle,什么东西越洗越脏？,水,肥皂,手,,A,想想洗手的时候
+riddle,什么东西有头没有脚？,火柴,桌子,书,,A,
+riddle,一年有几个月有28天？,1个,2个,12个,,C,每个月都有28天
